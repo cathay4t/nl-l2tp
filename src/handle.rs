@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: MIT
 
-use std::{io, sync::Arc};
+use std::sync::Arc;
 
 use futures_util::{Stream, StreamExt, future::ready};
 use genetlink::{GenetlinkError, GenetlinkHandle};
 use netlink_packet_core::{
-    ErrorMessage, NLM_F_ACK, NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage,
-    NetlinkPayload,
+    NLM_F_ACK, NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
 };
 use netlink_packet_generic::GenlMessage;
 use netlink_packet_l2tp::{L2tpCmd, L2tpMessage};
@@ -107,11 +106,7 @@ impl L2tpHandle {
 
         match self.handle.request(nl_msg.clone()).await {
             Ok(stream) => Ok(parse_nl_msg_stream(nl_msg, stream)),
-            Err(e) => Err(L2tpError::new(
-                ErrorKind::NetlinkError,
-                format!("Netlink request failed: {e}"),
-                Some(nl_msg),
-            )),
+            Err(e) => Err(L2tpError::from_genetlink_error(e, Some(&nl_msg))),
         }
     }
 
@@ -154,73 +149,42 @@ fn parse_nl_msg_stream(
                     // An acknowledgement holds no error code and completes
                     // the request.
                     NetlinkPayload::Error(err) if err.is_ack() => None,
-                    NetlinkPayload::Error(err) => Some(Err(L2tpError::new(
-                        ErrorKind::KernelError,
-                        netlink_error_message(&err),
-                        Some((*nl_msg).clone()),
-                    ))),
+                    NetlinkPayload::Error(err) => {
+                        Some(Err(L2tpError::from_netlink_error(
+                            err,
+                            Some(nl_msg.as_ref()),
+                        )))
+                    }
                     // A dump reports its error code in the message which
                     // ends the dump. A zero-sized done message has no code.
                     NetlinkPayload::Done(done) => match done.code {
                         None | Some(0) => None,
-                        Some(code) => Some(Err(L2tpError::new(
-                            ErrorKind::KernelError,
-                            format!(
-                                "Netlink dump failed: {}",
-                                io::Error::from_raw_os_error(
-                                    code.saturating_abs()
-                                )
-                            ),
-                            Some((*nl_msg).clone()),
+                        Some(code) => Some(Err(L2tpError::netlink_dump_error(
+                            code,
+                            Some(nl_msg.as_ref()),
                         ))),
                     },
                     NetlinkPayload::Noop => None,
                     // An overrun message holds raw bytes of a message which
                     // could not be read, attach the request instead.
-                    NetlinkPayload::Overrun(_) => Some(Err(L2tpError::new(
-                        ErrorKind::Bug,
-                        "Netlink message overrun, messages were lost"
-                            .to_string(),
-                        Some((*nl_msg).clone()),
-                    ))),
-                    payload => Some(Err(L2tpError::new(
-                        ErrorKind::Bug,
-                        format!(
-                            "Unexpected NetlinkPayload type: {}",
-                            payload_type(&payload)
-                        ),
-                        Some(NetlinkMessage::new(header, payload)),
+                    NetlinkPayload::Overrun(_) => {
+                        Some(Err(L2tpError::with_netlink_message(
+                            ErrorKind::Bug,
+                            "Netlink message overrun, messages were lost",
+                            Some((*nl_msg).clone()),
+                        )))
+                    }
+                    payload => Some(Err(L2tpError::unexpected_message(
+                        NetlinkMessage::new(header, payload),
                     ))),
                 }
             }
-            Err(e) => Some(Err(L2tpError::new(
-                ErrorKind::DecodeError,
-                format!("netlink decode error: {e}"),
-                Some((*nl_msg).clone()),
+            Err(e) => Some(Err(L2tpError::from_genetlink_error(
+                e,
+                Some(nl_msg.as_ref()),
             ))),
         })
     })
-}
-
-/// Describe a netlink error by its errno.
-fn netlink_error_message(err: &ErrorMessage) -> String {
-    if err.is_ack() {
-        "Netlink error: no error code".to_string()
-    } else {
-        format!("Netlink error: {}", err.to_io())
-    }
-}
-
-/// Name the type of `payload` without rendering its content.
-fn payload_type<I>(payload: &NetlinkPayload<I>) -> &'static str {
-    match payload {
-        NetlinkPayload::Done(_) => "Done",
-        NetlinkPayload::Error(_) => "Error",
-        NetlinkPayload::Noop => "Noop",
-        NetlinkPayload::Overrun(_) => "Overrun",
-        NetlinkPayload::InnerMessage(_) => "InnerMessage",
-        _ => "Unknown",
-    }
 }
 
 #[cfg(test)]

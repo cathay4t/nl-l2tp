@@ -9,7 +9,7 @@ use netlink_packet_l2tp::{
     L2tpSessionId, L2tpTunnelId, L2tpUdpCsum,
 };
 
-use crate::{ErrorKind, L2tpError};
+use crate::L2tpError;
 
 /// Default layer2 specific header type, `L2TP_L2SPECTYPE_DEFAULT`.
 const L2SPECTYPE_DEFAULT: u8 = 1;
@@ -309,20 +309,23 @@ impl L2tpSession {
             attributes.push(L2tpAttribute::RecvTimeout(timeout));
         }
         if let Some(cookie) = self.cookie.as_ref() {
-            let cookie = L2tpCookie::new(cookie)
-                .map_err(|e| invalid_input(&format!("invalid cookie: {e}")))?;
+            let cookie = L2tpCookie::new(cookie).map_err(|e| {
+                L2tpError::invalid_input(format!("invalid cookie: {e}"))
+            })?;
             attributes.push(L2tpAttribute::Cookie(cookie));
         }
         if let Some(peer_cookie) = self.peer_cookie.as_ref() {
             let peer_cookie =
                 L2tpPeerCookie::new(peer_cookie).map_err(|e| {
-                    invalid_input(&format!("invalid peer cookie: {e}"))
+                    L2tpError::invalid_input(format!(
+                        "invalid peer cookie: {e}"
+                    ))
                 })?;
             attributes.push(L2tpAttribute::PeerCookie(peer_cookie));
         }
         if let Some(ifname) = self.ifname.as_ref() {
             let ifname = L2tpIfName::new(ifname).map_err(|e| {
-                invalid_input(&format!("invalid interface name: {e}"))
+                L2tpError::invalid_input(format!("invalid interface name: {e}"))
             })?;
             attributes.push(L2tpAttribute::IfName(ifname));
         }
@@ -405,7 +408,7 @@ impl From<L2tpMessage> for L2tpSession {
 }
 
 fn invalid_input(msg: &str) -> L2tpError {
-    L2tpError::new(ErrorKind::InvalidInput, msg.to_string(), None)
+    L2tpError::invalid_input(msg)
 }
 
 #[cfg(test)]
