@@ -1,4 +1,51 @@
 # Changelog
+## [1.0.0-rc1] - 2026-12-28
+### Breaking changes
+ - Adopt `netlink-packet-core` 1.0.0, `netlink-packet-l2tp` 1.0.0-rc1,
+   `genetlink` 1.0.0-rc4, `netlink-packet-generic` 1.0.0-rc3, and
+   `netlink-proto` 1.0.0-rc4. Check their release notes for upstream 1.0
+   API changes. (47e7f7a, 867bcc9, 014c68f)
+ - Rename the `smol_socket` feature to `async_io_socket` to match
+   `netlink-proto`. (867bcc9, 014c68f)
+ - Make `L2tpError` opaque, remove `Clone`, `PartialEq`, and `Eq`, and add
+   `EncodeError` and `IoError` kinds. Expose error details through
+   `raw_os_error()`, `netlink_message()`, and `Error::source()`. (cf72142)
+ - Make `L2tpHandle::request()` take a complete
+   `NetlinkMessage<GenlMessage<L2tpMessage>>` and return the complete
+   reply stream. (c5f4da5)
+ - Make all `L2tpHandle` methods take `&self` instead of `&mut self`.
+   (7ed39ad)
+ - Return `io::Result` from `new_connection()` and
+   `new_connection_with_socket()`, and expose `new_connection()` with
+   either socket feature. Re-export `genetlink`, `packet_core`,
+   `packet_generic`, `packet_l2tp`, `proto`, and `sys`. (014c68f)
+ - Replace `get_tunnels()` and `get_sessions()` with unconditional
+   `dump_tunnels()` and `dump_sessions()`. (e085902)
+ - Use validated `L2tpTunnelId`, `L2tpPeerTunnelId`, `L2tpSessionId`,
+   `L2tpPeerSessionId`, `L2tpIfName`, `L2tpCookie`, `L2tpPeerCookie`,
+   and `L2tpL2SpecType` values in `L2tpTunnel` and `L2tpSession` instead
+   of raw numbers, strings, and byte vectors. Re-export these types at
+   the crate root. (9e40907)
+
+### New features
+ - Add `from_socket()` to build a connection from an existing socket.
+   (014c68f)
+ - Add `lookup_tunnel()` and `lookup_session()` for targeted
+   single-object queries. (e085902)
+ - Add `From<GenetlinkHandle>` and
+   `From<ConnectionHandle<RawGenlMessage>>` for `L2tpHandle`.
+   (7ed39ad)
+
+### Bug fixes
+ - Forward dump termination messages and report dump errors instead of
+   silently truncating failed dumps. (014c68f)
+ - Classify generic-netlink decode, encode, and socket failures
+   correctly and preserve error sources and errno. (cf72142)
+ - Handle `NLMSG_DONE` messages without an error code as successful and
+   adapt to plain integer netlink error codes. (867bcc9)
+ - Forward socket features to `genetlink` and gate Tokio examples and
+   tests on `tokio_socket`. (014c68f)
+
 ## [0.2.1] - 2026-11-04
 ### Breaking changes
  - N/A
