@@ -100,11 +100,13 @@ async fn add_get_delete_tunnel() {
         .add_tunnel(&config)
         .await
         .expect("failed to add tunnel");
-
-    let tunnels = handle
-        .get_tunnels(&L2tpTunnel::default())
+    let looked_up = handle
+        .lookup_tunnel(tunnel_id)
         .await
-        .expect("failed to dump tunnels");
+        .expect("failed to look up tunnel");
+    assert_eq!(looked_up.tunnel_id, Some(tunnel_id));
+
+    let tunnels = handle.dump_tunnels().await.expect("failed to dump tunnels");
     let tunnel = find_tunnel(&tunnels, tunnel_id).expect("tunnel not dumped");
     assert_eq!(tunnel.peer_tunnel_id, Some(tunnel_id + 1));
     assert_eq!(tunnel.local, Some(Ipv4Addr::new(127, 0, 0, 1).into()));
@@ -116,10 +118,7 @@ async fn add_get_delete_tunnel() {
         .delete_tunnel(&config)
         .await
         .expect("failed to delete tunnel");
-    let tunnels = handle
-        .get_tunnels(&L2tpTunnel::default())
-        .await
-        .expect("failed to dump tunnels");
+    let tunnels = handle.dump_tunnels().await.expect("failed to dump tunnels");
     assert!(find_tunnel(&tunnels, tunnel_id).is_none());
 }
 
@@ -143,9 +142,15 @@ async fn add_get_delete_session() {
         .add_session(&session)
         .await
         .expect("failed to add session");
+    let looked_up = handle
+        .lookup_session(tunnel_id, session_id)
+        .await
+        .expect("failed to look up session");
+    assert_eq!(looked_up.tunnel_id, Some(tunnel_id));
+    assert_eq!(looked_up.session_id, Some(session_id));
 
     let sessions = handle
-        .get_sessions(&L2tpSession::default())
+        .dump_sessions()
         .await
         .expect("failed to dump sessions");
     let found = find_session(&sessions, tunnel_id, session_id)
@@ -157,7 +162,7 @@ async fn add_get_delete_session() {
         .await
         .expect("failed to delete session");
     let sessions = handle
-        .get_sessions(&L2tpSession::default())
+        .dump_sessions()
         .await
         .expect("failed to dump sessions");
     assert!(find_session(&sessions, tunnel_id, session_id).is_none());

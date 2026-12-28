@@ -27,7 +27,7 @@ async fn main() {
     handle.add_tunnel(&config).await.unwrap();
 
     println!("Added tunnel {config:?}");
-    for tunnel in handle.get_tunnels(&L2tpTunnel::default()).await.unwrap() {
+    for tunnel in handle.dump_tunnels().await.unwrap() {
         println!("{tunnel:?}");
     }
 }

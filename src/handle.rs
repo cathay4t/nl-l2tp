@@ -8,7 +8,9 @@ use netlink_packet_core::{
     NLM_F_ACK, NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
 };
 use netlink_packet_generic::GenlMessage;
-use netlink_packet_l2tp::{L2tpCmd, L2tpMessage};
+use netlink_packet_l2tp::{
+    L2tpAttribute, L2tpCmd, L2tpMessage, L2tpSessionId, L2tpTunnelId,
+};
 use netlink_proto::ConnectionHandle;
 
 use crate::{ErrorKind, L2tpError, L2tpSession, L2tpTunnel};
@@ -71,15 +73,12 @@ impl L2tpHandle {
         self.do_request(config.build(L2tpCmd::SessionDelete)?).await
     }
 
-    /// Dump the tunnels of the current network namespace.
+    /// Dump every tunnel of the current network namespace.
     ///
-    /// The filter of `config` is applied by the kernel, an unset
-    /// [L2tpTunnel::tunnel_id] dumps every tunnel.
-    pub async fn get_tunnels(
-        &self,
-        config: &L2tpTunnel,
-    ) -> Result<Vec<L2tpTunnel>, L2tpError> {
-        let message = config.build(L2tpCmd::TunnelGet)?;
+    /// The kernel ignores tunnel IDs in dump requests; use
+    /// [L2tpHandle::lookup_tunnel] to query one tunnel.
+    pub async fn dump_tunnels(&self) -> Result<Vec<L2tpTunnel>, L2tpError> {
+        let message = L2tpMessage::new(L2tpCmd::TunnelGet);
         let mut stream =
             self.execute(NLM_F_REQUEST | NLM_F_DUMP, message).await?;
 
@@ -90,15 +89,23 @@ impl L2tpHandle {
         Ok(tunnels)
     }
 
-    /// Dump the sessions of the current network namespace.
-    ///
-    /// The filter of `config` is applied by the kernel, unset IDs dump
-    /// every session.
-    pub async fn get_sessions(
+    /// Query one tunnel of the current network namespace by its local tunnel
+    /// ID.
+    pub async fn lookup_tunnel(
         &self,
-        config: &L2tpSession,
-    ) -> Result<Vec<L2tpSession>, L2tpError> {
-        let message = config.build(L2tpCmd::SessionGet)?;
+        tunnel_id: impl Into<L2tpTunnelId>,
+    ) -> Result<L2tpTunnel, L2tpError> {
+        let mut message = L2tpMessage::new(L2tpCmd::TunnelGet);
+        message.attributes = vec![L2tpAttribute::TunnelId(tunnel_id.into())];
+        Ok(L2tpTunnel::from(self.get_one("tunnel", message).await?))
+    }
+
+    /// Dump every session of the current network namespace.
+    ///
+    /// The kernel ignores tunnel and session IDs in dump requests; use
+    /// [L2tpHandle::lookup_session] to query one session.
+    pub async fn dump_sessions(&self) -> Result<Vec<L2tpSession>, L2tpError> {
+        let message = L2tpMessage::new(L2tpCmd::SessionGet);
         let mut stream =
             self.execute(NLM_F_REQUEST | NLM_F_DUMP, message).await?;
 
@@ -107,6 +114,20 @@ impl L2tpHandle {
             sessions.push(L2tpSession::from(reply?));
         }
         Ok(sessions)
+    }
+
+    /// Query one session by its local tunnel ID and local session ID.
+    pub async fn lookup_session(
+        &self,
+        tunnel_id: impl Into<L2tpTunnelId>,
+        session_id: impl Into<L2tpSessionId>,
+    ) -> Result<L2tpSession, L2tpError> {
+        let mut message = L2tpMessage::new(L2tpCmd::SessionGet);
+        message.attributes = vec![
+            L2tpAttribute::TunnelId(tunnel_id.into()),
+            L2tpAttribute::SessionId(session_id.into()),
+        ];
+        Ok(L2tpSession::from(self.get_one("session", message).await?))
     }
 
     /// Send a complete netlink request and return the kernel replies.
@@ -159,6 +180,31 @@ impl L2tpHandle {
         let request = nl_msg.clone();
         let stream = self.request(nl_msg).await?;
         Ok(parse_nl_msg_stream(request, stream))
+    }
+
+    async fn get_one(
+        &self,
+        what: &str,
+        message: L2tpMessage,
+    ) -> Result<L2tpMessage, L2tpError> {
+        let mut stream =
+            self.execute(NLM_F_REQUEST | NLM_F_ACK, message).await?;
+
+        let mut replies = Vec::new();
+        while let Some(reply) = stream.next().await {
+            replies.push(reply?);
+        }
+        match replies.len() {
+            0 => Err(L2tpError::new(
+                ErrorKind::Bug,
+                format!("received no reply for targeted {what} get"),
+            )),
+            1 => Ok(replies.remove(0)),
+            count => Err(L2tpError::new(
+                ErrorKind::Bug,
+                format!("received {count} replies for targeted {what} get"),
+            )),
+        }
     }
 
     async fn do_request(&self, message: L2tpMessage) -> Result<(), L2tpError> {

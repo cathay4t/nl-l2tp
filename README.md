@@ -24,7 +24,7 @@ async fn add_l2tp_tunnel() -> Result<(), Box<dyn std::error::Error>> {
 
 ## To list all tunnels
 
-`L2tpHandle::get_tunnels()` returns one `L2tpTunnel` per tunnel:
+`L2tpHandle::dump_tunnels()` returns one `L2tpTunnel` per tunnel:
 
 ```rust
 use nl_l2tp::L2tpTunnel;
@@ -33,7 +33,7 @@ async fn show_l2tp_tunnels() -> Result<(), Box<dyn std::error::Error>> {
     let (conn, handle, _) = nl_l2tp::new_connection()?;
     tokio::spawn(conn);
 
-    for tunnel in handle.get_tunnels(&L2tpTunnel::default()).await? {
+    for tunnel in handle.dump_tunnels().await? {
         println!("{tunnel:?}");
     }
     Ok(())
@@ -63,7 +63,10 @@ async fn delete_l2tp_tunnel() -> Result<(), Box<dyn std::error::Error>> {
 - A UDP tunnel needs `local_udp_port` and `peer_udp_port`, an IP tunnel
   must not set them.
 - Use `L2tpSession` and `L2tpHandle::add_session()`,
-  `L2tpHandle::get_sessions()` and `L2tpHandle::delete_session()` to
-  manage the sessions of a tunnel.
+  `L2tpHandle::dump_sessions()`, `L2tpHandle::lookup_session()` and
+  `L2tpHandle::delete_session()` to manage the sessions of a tunnel.
+- `dump_tunnels()` and `dump_sessions()` list every object of the network
+  namespace; use `lookup_tunnel()` and `lookup_session()` for a single
+  object.
 
 License: MIT

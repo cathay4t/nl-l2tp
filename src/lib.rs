@@ -31,7 +31,7 @@
 //! # }
 //! ```
 //!
-//! To list all tunnels, [L2tpHandle::get_tunnels] turns every tunnel of
+//! To list all tunnels, [L2tpHandle::dump_tunnels] turns every tunnel of
 //! the kernel reply into a [L2tpTunnel]:
 //!
 //! ```no_run
@@ -43,7 +43,7 @@
 //!     let (conn, handle, _) = nl_l2tp::new_connection()?;
 //!     tokio::spawn(conn);
 //!
-//!     for tunnel in handle.get_tunnels(&L2tpTunnel::default()).await? {
+//!     for tunnel in handle.dump_tunnels().await? {
 //!         println!("{tunnel:?}");
 //!     }
 //!     Ok(())

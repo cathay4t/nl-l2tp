@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 
-use nl_l2tp::L2tpTunnel;
-
 #[tokio::main]
 async fn main() {
     env_logger::Builder::from_env(
@@ -12,7 +10,7 @@ async fn main() {
     let (connection, handle, _) = nl_l2tp::new_connection().unwrap();
     tokio::spawn(connection);
 
-    for tunnel in handle.get_tunnels(&L2tpTunnel::default()).await.unwrap() {
+    for tunnel in handle.dump_tunnels().await.unwrap() {
         println!("{tunnel:?}");
     }
 }
