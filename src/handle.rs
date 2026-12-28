@@ -147,33 +147,33 @@ fn parse_nl_msg_stream(
                 let (header, payload) = reply_msg.into_parts();
                 match payload {
                     NetlinkPayload::InnerMessage(genl_msg) => {
-                        let (_genl_hdr, l2tp_msg) = genl_msg.into_parts();
+                        let (_genl_hdr, l2tp_msg, _family_id) =
+                            genl_msg.into_parts();
                         Some(Ok(l2tp_msg))
                     }
                     // An acknowledgement holds no error code and completes
                     // the request.
-                    NetlinkPayload::Error(err) if err.code.is_none() => None,
+                    NetlinkPayload::Error(err) if err.is_ack() => None,
                     NetlinkPayload::Error(err) => Some(Err(L2tpError::new(
                         ErrorKind::KernelError,
                         netlink_error_message(&err),
                         Some((*nl_msg).clone()),
                     ))),
                     // A dump reports its error code in the message which
-                    // ends the dump.
-                    NetlinkPayload::Done(done) => {
-                        if done.code == 0 {
-                            None
-                        } else {
-                            Some(Err(L2tpError::new(
-                                ErrorKind::KernelError,
-                                format!(
-                                    "Netlink dump failed: {}",
-                                    io::Error::from_raw_os_error(-done.code)
-                                ),
-                                Some((*nl_msg).clone()),
-                            )))
-                        }
-                    }
+                    // ends the dump. A zero-sized done message has no code.
+                    NetlinkPayload::Done(done) => match done.code {
+                        None | Some(0) => None,
+                        Some(code) => Some(Err(L2tpError::new(
+                            ErrorKind::KernelError,
+                            format!(
+                                "Netlink dump failed: {}",
+                                io::Error::from_raw_os_error(
+                                    code.saturating_abs()
+                                )
+                            ),
+                            Some((*nl_msg).clone()),
+                        ))),
+                    },
                     NetlinkPayload::Noop => None,
                     // An overrun message holds raw bytes of a message which
                     // could not be read, attach the request instead.
@@ -204,12 +204,10 @@ fn parse_nl_msg_stream(
 
 /// Describe a netlink error by its errno.
 fn netlink_error_message(err: &ErrorMessage) -> String {
-    match err.code {
-        Some(code) => format!(
-            "Netlink error: {}",
-            io::Error::from_raw_os_error(-code.get())
-        ),
-        None => "Netlink error: no error code".to_string(),
+    if err.is_ack() {
+        "Netlink error: no error code".to_string()
+    } else {
+        format!("Netlink error: {}", err.to_io())
     }
 }
 
@@ -227,21 +225,19 @@ fn payload_type<I>(payload: &NetlinkPayload<I>) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use std::num::NonZeroI32;
-
     use futures_util::stream;
     use netlink_packet_core::{DoneMessage, ErrorMessage, NetlinkHeader};
-    use netlink_packet_l2tp::L2tpAttribute;
+    use netlink_packet_l2tp::{L2tpAttribute, L2tpTunnelId};
 
     use super::*;
 
     type NetlinkMsg = NetlinkMessage<GenlMessage<L2tpMessage>>;
 
     fn inner_message() -> NetlinkMsg {
-        NetlinkMessage::from(GenlMessage::from_payload(L2tpMessage {
-            cmd: L2tpCmd::TunnelGet,
-            attributes: vec![L2tpAttribute::ConnId(1000)],
-        }))
+        let mut message = L2tpMessage::new(L2tpCmd::TunnelGet);
+        message.attributes =
+            vec![L2tpAttribute::TunnelId(L2tpTunnelId::new(1000))];
+        NetlinkMessage::from(GenlMessage::from_payload(message))
     }
 
     fn acknowledgement() -> NetlinkMsg {
@@ -253,16 +249,18 @@ mod tests {
 
     fn error(code: i32) -> NetlinkMsg {
         let mut error_message = ErrorMessage::default();
-        error_message.code = NonZeroI32::new(code);
+        error_message.code = code;
         NetlinkMessage::new(
             NetlinkHeader::default(),
             NetlinkPayload::Error(error_message),
         )
     }
 
-    fn done(code: i32) -> NetlinkMsg {
-        let mut done_message = DoneMessage::default();
-        done_message.code = code;
+    fn done(code: Option<i32>) -> NetlinkMsg {
+        let done_message = match code {
+            Some(code) => DoneMessage::new(code),
+            None => DoneMessage::empty(),
+        };
         NetlinkMessage::new(
             NetlinkHeader::default(),
             NetlinkPayload::Done(done_message),
@@ -281,9 +279,13 @@ mod tests {
 
     #[tokio::test]
     async fn acknowledgement_and_done_are_not_errors() {
-        let replies =
-            parse_replies(vec![inner_message(), done(0), acknowledgement()])
-                .await;
+        let replies = parse_replies(vec![
+            inner_message(),
+            done(Some(0)),
+            done(None),
+            acknowledgement(),
+        ])
+        .await;
 
         assert_eq!(replies.len(), 1);
         assert!(replies[0].is_ok());
@@ -305,7 +307,7 @@ mod tests {
 
     #[tokio::test]
     async fn dump_error_is_reported() {
-        let replies = parse_replies(vec![done(-19)]).await;
+        let replies = parse_replies(vec![done(Some(-19))]).await;
 
         assert_eq!(replies.len(), 1);
         let err = replies[0].as_ref().expect_err("expected an error");

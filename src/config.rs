@@ -3,7 +3,10 @@
 use std::net::IpAddr;
 
 use netlink_packet_l2tp::{
-    L2tpAttribute, L2tpCmd, L2tpEncapType, L2tpIfName, L2tpMessage, L2tpPwType,
+    L2tpAttribute, L2tpCmd, L2tpCookie, L2tpEncapType, L2tpIfName,
+    L2tpL2SpecType, L2tpMessage, L2tpPeerCookie, L2tpPeerSessionId,
+    L2tpPeerTunnelId, L2tpProtoVersion, L2tpPwType, L2tpRecvSeq, L2tpSendSeq,
+    L2tpSessionId, L2tpTunnelId, L2tpUdpCsum,
 };
 
 use crate::{ErrorKind, L2tpError};
@@ -100,9 +103,9 @@ impl L2tpTunnel {
         let encap = self.encap.unwrap_or(L2tpEncapType::Udp);
 
         let mut attributes = vec![
-            L2tpAttribute::ConnId(tunnel_id),
-            L2tpAttribute::PeerConnId(peer_tunnel_id),
-            L2tpAttribute::ProtoVersion(3),
+            L2tpAttribute::TunnelId(L2tpTunnelId::new(tunnel_id)),
+            L2tpAttribute::PeerTunnelId(L2tpPeerTunnelId::new(peer_tunnel_id)),
+            L2tpAttribute::ProtoVersion(L2tpProtoVersion::V3),
             L2tpAttribute::EncapType(encap),
         ];
 
@@ -132,7 +135,7 @@ impl L2tpTunnel {
             attributes.push(L2tpAttribute::UdpSport(local_udp_port));
             attributes.push(L2tpAttribute::UdpDport(peer_udp_port));
             if self.udp_csum {
-                attributes.push(L2tpAttribute::UdpCsum(1));
+                attributes.push(L2tpAttribute::UdpCsum(L2tpUdpCsum::Enabled));
             }
             if !self.udp6_csum_tx {
                 attributes.push(L2tpAttribute::UdpZeroCsum6Tx);
@@ -142,31 +145,29 @@ impl L2tpTunnel {
             }
         }
 
-        Ok(L2tpMessage {
-            cmd: L2tpCmd::TunnelCreate,
-            attributes,
-        })
+        let mut message = L2tpMessage::new(L2tpCmd::TunnelCreate);
+        message.attributes = attributes;
+        Ok(message)
     }
 
     fn build_delete(&self) -> Result<L2tpMessage, L2tpError> {
         let tunnel_id = self
             .tunnel_id
             .ok_or_else(|| invalid_input("tunnel_id is required"))?;
-        Ok(L2tpMessage {
-            cmd: L2tpCmd::TunnelDelete,
-            attributes: vec![L2tpAttribute::ConnId(tunnel_id)],
-        })
+        let mut message = L2tpMessage::new(L2tpCmd::TunnelDelete);
+        message.attributes =
+            vec![L2tpAttribute::TunnelId(L2tpTunnelId::new(tunnel_id))];
+        Ok(message)
     }
 
     fn build_get(&self) -> L2tpMessage {
-        let mut attributes = Vec::new();
+        let mut message = L2tpMessage::new(L2tpCmd::TunnelGet);
         if let Some(tunnel_id) = self.tunnel_id {
-            attributes.push(L2tpAttribute::ConnId(tunnel_id));
+            message
+                .attributes
+                .push(L2tpAttribute::TunnelId(L2tpTunnelId::new(tunnel_id)));
         }
-        L2tpMessage {
-            cmd: L2tpCmd::TunnelGet,
-            attributes,
-        }
+        message
     }
 }
 
@@ -175,8 +176,10 @@ impl From<L2tpMessage> for L2tpTunnel {
         let mut ret = Self::default();
         for attr in msg.attributes {
             match attr {
-                L2tpAttribute::ConnId(v) => ret.tunnel_id = Some(v),
-                L2tpAttribute::PeerConnId(v) => ret.peer_tunnel_id = Some(v),
+                L2tpAttribute::TunnelId(v) => ret.tunnel_id = Some(v.get()),
+                L2tpAttribute::PeerTunnelId(v) => {
+                    ret.peer_tunnel_id = Some(v.get())
+                }
                 L2tpAttribute::EncapType(v) => ret.encap = Some(v),
                 L2tpAttribute::IpSaddr(v) => ret.local = Some(IpAddr::V4(v)),
                 L2tpAttribute::IpDaddr(v) => ret.peer = Some(IpAddr::V4(v)),
@@ -184,7 +187,7 @@ impl From<L2tpMessage> for L2tpTunnel {
                 L2tpAttribute::Ip6Daddr(v) => ret.peer = Some(IpAddr::V6(v)),
                 L2tpAttribute::UdpSport(v) => ret.local_udp_port = Some(v),
                 L2tpAttribute::UdpDport(v) => ret.peer_udp_port = Some(v),
-                L2tpAttribute::UdpCsum(v) => ret.udp_csum = v != 0,
+                L2tpAttribute::UdpCsum(v) => ret.udp_csum = v.as_u8() != 0,
                 L2tpAttribute::UdpZeroCsum6Tx => ret.udp6_csum_tx = false,
                 L2tpAttribute::UdpZeroCsum6Rx => ret.udp6_csum_rx = false,
                 _ => log::debug!("Unsupported tunnel L2tpAttribute {attr:?}"),
@@ -283,29 +286,39 @@ impl L2tpSession {
             .ok_or_else(|| invalid_input("peer_session_id is required"))?;
 
         let mut attributes = vec![
-            L2tpAttribute::ConnId(tunnel_id),
-            L2tpAttribute::PeerConnId(self.peer_tunnel_id.unwrap_or_default()),
-            L2tpAttribute::SessionId(session_id),
-            L2tpAttribute::PeerSessionId(peer_session_id),
+            L2tpAttribute::TunnelId(L2tpTunnelId::new(tunnel_id)),
+            L2tpAttribute::PeerTunnelId(L2tpPeerTunnelId::new(
+                self.peer_tunnel_id.unwrap_or_default(),
+            )),
+            L2tpAttribute::SessionId(L2tpSessionId::new(session_id)),
+            L2tpAttribute::PeerSessionId(L2tpPeerSessionId::new(
+                peer_session_id,
+            )),
             L2tpAttribute::PwType(L2tpPwType::Eth),
-            L2tpAttribute::L2SpecType(self.l2spec_type),
+            L2tpAttribute::L2SpecType(L2tpL2SpecType::from(self.l2spec_type)),
             L2tpAttribute::L2SpecLen(self.l2spec_len),
         ];
 
         if self.recv_seq {
-            attributes.push(L2tpAttribute::RecvSeq(1));
+            attributes.push(L2tpAttribute::RecvSeq(L2tpRecvSeq::Enabled));
         }
         if self.send_seq {
-            attributes.push(L2tpAttribute::SendSeq(1));
+            attributes.push(L2tpAttribute::SendSeq(L2tpSendSeq::Enabled));
         }
         if let Some(timeout) = self.reorder_timeout {
             attributes.push(L2tpAttribute::RecvTimeout(timeout));
         }
         if let Some(cookie) = self.cookie.as_ref() {
-            attributes.push(L2tpAttribute::Cookie(cookie.clone()));
+            let cookie = L2tpCookie::new(cookie)
+                .map_err(|e| invalid_input(&format!("invalid cookie: {e}")))?;
+            attributes.push(L2tpAttribute::Cookie(cookie));
         }
         if let Some(peer_cookie) = self.peer_cookie.as_ref() {
-            attributes.push(L2tpAttribute::PeerCookie(peer_cookie.clone()));
+            let peer_cookie =
+                L2tpPeerCookie::new(peer_cookie).map_err(|e| {
+                    invalid_input(&format!("invalid peer cookie: {e}"))
+                })?;
+            attributes.push(L2tpAttribute::PeerCookie(peer_cookie));
         }
         if let Some(ifname) = self.ifname.as_ref() {
             let ifname = L2tpIfName::new(ifname).map_err(|e| {
@@ -314,10 +327,9 @@ impl L2tpSession {
             attributes.push(L2tpAttribute::IfName(ifname));
         }
 
-        Ok(L2tpMessage {
-            cmd: L2tpCmd::SessionCreate,
-            attributes,
-        })
+        let mut message = L2tpMessage::new(L2tpCmd::SessionCreate);
+        message.attributes = attributes;
+        Ok(message)
     }
 
     fn build_delete(&self) -> Result<L2tpMessage, L2tpError> {
@@ -327,27 +339,27 @@ impl L2tpSession {
         let session_id = self
             .session_id
             .ok_or_else(|| invalid_input("session_id is required"))?;
-        Ok(L2tpMessage {
-            cmd: L2tpCmd::SessionDelete,
-            attributes: vec![
-                L2tpAttribute::ConnId(tunnel_id),
-                L2tpAttribute::SessionId(session_id),
-            ],
-        })
+        let mut message = L2tpMessage::new(L2tpCmd::SessionDelete);
+        message.attributes = vec![
+            L2tpAttribute::TunnelId(L2tpTunnelId::new(tunnel_id)),
+            L2tpAttribute::SessionId(L2tpSessionId::new(session_id)),
+        ];
+        Ok(message)
     }
 
     fn build_get(&self) -> L2tpMessage {
-        let mut attributes = Vec::new();
+        let mut message = L2tpMessage::new(L2tpCmd::SessionGet);
         if let Some(tunnel_id) = self.tunnel_id {
-            attributes.push(L2tpAttribute::ConnId(tunnel_id));
+            message
+                .attributes
+                .push(L2tpAttribute::TunnelId(L2tpTunnelId::new(tunnel_id)));
         }
         if let Some(session_id) = self.session_id {
-            attributes.push(L2tpAttribute::SessionId(session_id));
+            message
+                .attributes
+                .push(L2tpAttribute::SessionId(L2tpSessionId::new(session_id)));
         }
-        L2tpMessage {
-            cmd: L2tpCmd::SessionGet,
-            attributes,
-        }
+        message
     }
 }
 
@@ -356,11 +368,13 @@ impl From<L2tpMessage> for L2tpSession {
         let mut ret = Self::default();
         for attr in msg.attributes {
             match attr {
-                L2tpAttribute::ConnId(v) => ret.tunnel_id = Some(v),
-                L2tpAttribute::PeerConnId(v) => ret.peer_tunnel_id = Some(v),
-                L2tpAttribute::SessionId(v) => ret.session_id = Some(v),
+                L2tpAttribute::TunnelId(v) => ret.tunnel_id = Some(v.get()),
+                L2tpAttribute::PeerTunnelId(v) => {
+                    ret.peer_tunnel_id = Some(v.get())
+                }
+                L2tpAttribute::SessionId(v) => ret.session_id = Some(v.get()),
                 L2tpAttribute::PeerSessionId(v) => {
-                    ret.peer_session_id = Some(v)
+                    ret.peer_session_id = Some(v.get())
                 }
                 L2tpAttribute::IfName(v) => {
                     // The kernel reports an empty name for a session which
@@ -371,17 +385,17 @@ impl From<L2tpMessage> for L2tpSession {
                     }
                 }
                 L2tpAttribute::Cookie(v) if !v.is_empty() => {
-                    ret.cookie = Some(v);
+                    ret.cookie = Some(v.into());
                 }
                 L2tpAttribute::PeerCookie(v) if !v.is_empty() => {
-                    ret.peer_cookie = Some(v);
+                    ret.peer_cookie = Some(v.into());
                 }
-                L2tpAttribute::RecvSeq(v) => ret.recv_seq = v != 0,
-                L2tpAttribute::SendSeq(v) => ret.send_seq = v != 0,
+                L2tpAttribute::RecvSeq(v) => ret.recv_seq = v.as_u8() != 0,
+                L2tpAttribute::SendSeq(v) => ret.send_seq = v.as_u8() != 0,
                 L2tpAttribute::RecvTimeout(v) if v != 0 => {
                     ret.reorder_timeout = Some(v)
                 }
-                L2tpAttribute::L2SpecType(v) => ret.l2spec_type = v,
+                L2tpAttribute::L2SpecType(v) => ret.l2spec_type = v.into(),
                 L2tpAttribute::L2SpecLen(v) => ret.l2spec_len = v,
                 _ => log::debug!("Unsupported session L2tpAttribute {attr:?}"),
             }
@@ -403,6 +417,15 @@ mod tests {
 
     use super::*;
 
+    fn l2tp_message(
+        cmd: L2tpCmd,
+        attributes: Vec<L2tpAttribute>,
+    ) -> L2tpMessage {
+        let mut message = L2tpMessage::new(cmd);
+        message.attributes = attributes;
+        message
+    }
+
     #[test]
     fn build_ipv4_udp_tunnel() {
         let config = L2tpTunnel {
@@ -416,19 +439,19 @@ mod tests {
 
         assert_eq!(
             config.build(L2tpCmd::TunnelCreate).unwrap(),
-            L2tpMessage {
-                cmd: L2tpCmd::TunnelCreate,
-                attributes: vec![
-                    L2tpAttribute::ConnId(1000),
-                    L2tpAttribute::PeerConnId(2000),
-                    L2tpAttribute::ProtoVersion(3),
+            l2tp_message(
+                L2tpCmd::TunnelCreate,
+                vec![
+                    L2tpAttribute::TunnelId(L2tpTunnelId::new(1000)),
+                    L2tpAttribute::PeerTunnelId(L2tpPeerTunnelId::new(2000)),
+                    L2tpAttribute::ProtoVersion(L2tpProtoVersion::V3),
                     L2tpAttribute::EncapType(L2tpEncapType::Udp),
                     L2tpAttribute::IpSaddr(Ipv4Addr::new(10, 0, 0, 1)),
                     L2tpAttribute::IpDaddr(Ipv4Addr::new(10, 0, 0, 2)),
                     L2tpAttribute::UdpSport(1701),
                     L2tpAttribute::UdpDport(1702),
                 ],
-            }
+            )
         );
     }
 
@@ -446,12 +469,12 @@ mod tests {
 
         assert_eq!(
             config.build(L2tpCmd::TunnelCreate).unwrap(),
-            L2tpMessage {
-                cmd: L2tpCmd::TunnelCreate,
-                attributes: vec![
-                    L2tpAttribute::ConnId(1000),
-                    L2tpAttribute::PeerConnId(2000),
-                    L2tpAttribute::ProtoVersion(3),
+            l2tp_message(
+                L2tpCmd::TunnelCreate,
+                vec![
+                    L2tpAttribute::TunnelId(L2tpTunnelId::new(1000)),
+                    L2tpAttribute::PeerTunnelId(L2tpPeerTunnelId::new(2000)),
+                    L2tpAttribute::ProtoVersion(L2tpProtoVersion::V3),
                     L2tpAttribute::EncapType(L2tpEncapType::Udp),
                     L2tpAttribute::Ip6Saddr(Ipv6Addr::LOCALHOST),
                     L2tpAttribute::Ip6Daddr(Ipv6Addr::LOCALHOST),
@@ -459,7 +482,7 @@ mod tests {
                     L2tpAttribute::UdpDport(1702),
                     L2tpAttribute::UdpZeroCsum6Tx,
                 ],
-            }
+            )
         );
     }
 
@@ -510,10 +533,10 @@ mod tests {
     fn build_tunnel_delete() {
         assert_eq!(
             L2tpTunnel::new(1000).build(L2tpCmd::TunnelDelete).unwrap(),
-            L2tpMessage {
-                cmd: L2tpCmd::TunnelDelete,
-                attributes: vec![L2tpAttribute::ConnId(1000)],
-            }
+            l2tp_message(
+                L2tpCmd::TunnelDelete,
+                vec![L2tpAttribute::TunnelId(L2tpTunnelId::new(1000))],
+            )
         );
     }
 
@@ -527,21 +550,21 @@ mod tests {
 
         assert_eq!(
             config.build(L2tpCmd::SessionCreate).unwrap(),
-            L2tpMessage {
-                cmd: L2tpCmd::SessionCreate,
-                attributes: vec![
-                    L2tpAttribute::ConnId(1000),
-                    L2tpAttribute::PeerConnId(0),
-                    L2tpAttribute::SessionId(5),
-                    L2tpAttribute::PeerSessionId(6),
+            l2tp_message(
+                L2tpCmd::SessionCreate,
+                vec![
+                    L2tpAttribute::TunnelId(L2tpTunnelId::new(1000)),
+                    L2tpAttribute::PeerTunnelId(L2tpPeerTunnelId::new(0)),
+                    L2tpAttribute::SessionId(L2tpSessionId::new(5)),
+                    L2tpAttribute::PeerSessionId(L2tpPeerSessionId::new(6)),
                     L2tpAttribute::PwType(L2tpPwType::Eth),
-                    L2tpAttribute::L2SpecType(1),
+                    L2tpAttribute::L2SpecType(L2tpL2SpecType::Default),
                     L2tpAttribute::L2SpecLen(4),
                     L2tpAttribute::IfName(
                         L2tpIfName::from_str_ref("l2tpeth0").unwrap()
                     ),
                 ],
-            }
+            )
         );
     }
 
@@ -551,32 +574,32 @@ mod tests {
             L2tpSession::new(1000, 5)
                 .build(L2tpCmd::SessionDelete)
                 .unwrap(),
-            L2tpMessage {
-                cmd: L2tpCmd::SessionDelete,
-                attributes: vec![
-                    L2tpAttribute::ConnId(1000),
-                    L2tpAttribute::SessionId(5),
+            l2tp_message(
+                L2tpCmd::SessionDelete,
+                vec![
+                    L2tpAttribute::TunnelId(L2tpTunnelId::new(1000)),
+                    L2tpAttribute::SessionId(L2tpSessionId::new(5)),
                 ],
-            }
+            )
         );
     }
 
     #[test]
     fn parse_tunnel_message() {
-        let config = L2tpTunnel::from(L2tpMessage {
-            cmd: L2tpCmd::TunnelGet,
-            attributes: vec![
-                L2tpAttribute::ProtoVersion(3),
-                L2tpAttribute::ConnId(1000),
-                L2tpAttribute::PeerConnId(2000),
+        let config = L2tpTunnel::from(l2tp_message(
+            L2tpCmd::TunnelGet,
+            vec![
+                L2tpAttribute::ProtoVersion(L2tpProtoVersion::V3),
+                L2tpAttribute::TunnelId(L2tpTunnelId::new(1000)),
+                L2tpAttribute::PeerTunnelId(L2tpPeerTunnelId::new(2000)),
                 L2tpAttribute::EncapType(L2tpEncapType::Udp),
                 L2tpAttribute::IpSaddr(Ipv4Addr::new(127, 0, 0, 1)),
                 L2tpAttribute::IpDaddr(Ipv4Addr::new(127, 0, 0, 2)),
-                L2tpAttribute::UdpCsum(1),
+                L2tpAttribute::UdpCsum(L2tpUdpCsum::Enabled),
                 L2tpAttribute::UdpSport(1701),
                 L2tpAttribute::UdpDport(1702),
             ],
-        });
+        ));
 
         assert_eq!(
             config,
@@ -596,20 +619,20 @@ mod tests {
 
     #[test]
     fn parse_session_message() {
-        let config = L2tpSession::from(L2tpMessage {
-            cmd: L2tpCmd::SessionGet,
-            attributes: vec![
-                L2tpAttribute::ConnId(1000),
-                L2tpAttribute::PeerConnId(2000),
-                L2tpAttribute::SessionId(5),
-                L2tpAttribute::PeerSessionId(6),
+        let config = L2tpSession::from(l2tp_message(
+            L2tpCmd::SessionGet,
+            vec![
+                L2tpAttribute::TunnelId(L2tpTunnelId::new(1000)),
+                L2tpAttribute::PeerTunnelId(L2tpPeerTunnelId::new(2000)),
+                L2tpAttribute::SessionId(L2tpSessionId::new(5)),
+                L2tpAttribute::PeerSessionId(L2tpPeerSessionId::new(6)),
                 L2tpAttribute::IfName(
                     L2tpIfName::from_str_ref("l2tpeth0").unwrap(),
                 ),
-                L2tpAttribute::RecvSeq(0),
-                L2tpAttribute::SendSeq(1),
+                L2tpAttribute::RecvSeq(L2tpRecvSeq::Disabled),
+                L2tpAttribute::SendSeq(L2tpSendSeq::Enabled),
             ],
-        });
+        ));
 
         assert_eq!(
             config,

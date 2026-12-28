@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: MIT
 
-use futures_channel::mpsc::UnboundedReceiver;
 use genetlink::{GenetlinkError, RawGenlMessage};
-use netlink_packet_core::NetlinkMessage;
-use netlink_proto::Connection;
-use netlink_sys::{AsyncSocket, SocketAddr};
+use netlink_proto::{Connection, NetlinkUnsolicitedStream};
+use netlink_sys::AsyncSocket;
 
 use crate::L2tpHandle;
 
@@ -14,7 +12,7 @@ pub fn new_connection() -> Result<
     (
         Connection<RawGenlMessage>,
         L2tpHandle,
-        UnboundedReceiver<(NetlinkMessage<RawGenlMessage>, SocketAddr)>,
+        NetlinkUnsolicitedStream<RawGenlMessage>,
     ),
     GenetlinkError,
 > {
@@ -26,7 +24,7 @@ pub fn new_connection_with_socket<S>() -> Result<
     (
         Connection<RawGenlMessage, S>,
         L2tpHandle,
-        UnboundedReceiver<(NetlinkMessage<RawGenlMessage>, SocketAddr)>,
+        NetlinkUnsolicitedStream<RawGenlMessage>,
     ),
     GenetlinkError,
 >
