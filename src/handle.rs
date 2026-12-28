@@ -3,28 +3,45 @@
 use std::sync::Arc;
 
 use futures_util::{Stream, StreamExt, future::ready};
-use genetlink::GenetlinkHandle;
+use genetlink::{GenetlinkHandle, RawGenlMessage};
 use netlink_packet_core::{
     NLM_F_ACK, NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
 };
 use netlink_packet_generic::GenlMessage;
 use netlink_packet_l2tp::{L2tpCmd, L2tpMessage};
+use netlink_proto::ConnectionHandle;
 
 use crate::{ErrorKind, L2tpError, L2tpSession, L2tpTunnel};
 
+/// A handle for issuing L2TP generic-netlink requests.
+///
+/// Cloning the handle is cheap and shares the underlying connection and
+/// generic-netlink family ID cache.
 #[derive(Clone, Debug)]
 pub struct L2tpHandle {
     handle: GenetlinkHandle,
 }
 
+impl From<GenetlinkHandle> for L2tpHandle {
+    fn from(handle: GenetlinkHandle) -> Self {
+        Self { handle }
+    }
+}
+
+impl From<ConnectionHandle<RawGenlMessage>> for L2tpHandle {
+    fn from(handle: ConnectionHandle<RawGenlMessage>) -> Self {
+        Self::from(GenetlinkHandle::from(handle))
+    }
+}
+
 impl L2tpHandle {
     pub(crate) fn new(handle: GenetlinkHandle) -> Self {
-        Self { handle }
+        Self::from(handle)
     }
 
     /// Create the tunnel defined by `config`.
     pub async fn add_tunnel(
-        &mut self,
+        &self,
         config: &L2tpTunnel,
     ) -> Result<(), L2tpError> {
         self.do_request(config.build(L2tpCmd::TunnelCreate)?).await
@@ -32,7 +49,7 @@ impl L2tpHandle {
 
     /// Delete the tunnel defined by `config`.
     pub async fn delete_tunnel(
-        &mut self,
+        &self,
         config: &L2tpTunnel,
     ) -> Result<(), L2tpError> {
         self.do_request(config.build(L2tpCmd::TunnelDelete)?).await
@@ -40,7 +57,7 @@ impl L2tpHandle {
 
     /// Create the session defined by `config`.
     pub async fn add_session(
-        &mut self,
+        &self,
         config: &L2tpSession,
     ) -> Result<(), L2tpError> {
         self.do_request(config.build(L2tpCmd::SessionCreate)?).await
@@ -48,7 +65,7 @@ impl L2tpHandle {
 
     /// Delete the session defined by `config`.
     pub async fn delete_session(
-        &mut self,
+        &self,
         config: &L2tpSession,
     ) -> Result<(), L2tpError> {
         self.do_request(config.build(L2tpCmd::SessionDelete)?).await
@@ -59,7 +76,7 @@ impl L2tpHandle {
     /// The filter of `config` is applied by the kernel, an unset
     /// [L2tpTunnel::tunnel_id] dumps every tunnel.
     pub async fn get_tunnels(
-        &mut self,
+        &self,
         config: &L2tpTunnel,
     ) -> Result<Vec<L2tpTunnel>, L2tpError> {
         let message = config.build(L2tpCmd::TunnelGet)?;
@@ -78,7 +95,7 @@ impl L2tpHandle {
     /// The filter of `config` is applied by the kernel, unset IDs dump
     /// every session.
     pub async fn get_sessions(
-        &mut self,
+        &self,
         config: &L2tpSession,
     ) -> Result<Vec<L2tpSession>, L2tpError> {
         let message = config.build(L2tpCmd::SessionGet)?;
@@ -99,7 +116,7 @@ impl L2tpHandle {
     /// or dump termination messages, and preserves outer netlink headers and
     /// generic-netlink metadata.
     pub async fn request(
-        &mut self,
+        &self,
         message: NetlinkMessage<GenlMessage<L2tpMessage>>,
     ) -> Result<
         impl Stream<
@@ -129,7 +146,7 @@ impl L2tpHandle {
     }
 
     async fn execute(
-        &mut self,
+        &self,
         nl_header_flags: u16,
         message: L2tpMessage,
     ) -> Result<
@@ -144,10 +161,7 @@ impl L2tpHandle {
         Ok(parse_nl_msg_stream(request, stream))
     }
 
-    async fn do_request(
-        &mut self,
-        message: L2tpMessage,
-    ) -> Result<(), L2tpError> {
+    async fn do_request(&self, message: L2tpMessage) -> Result<(), L2tpError> {
         // A successful request is acknowledged with an `NLMSG_ERROR`
         // message without an error code, which ends the reply stream
         // without yielding an item, therefore an error is the only way a

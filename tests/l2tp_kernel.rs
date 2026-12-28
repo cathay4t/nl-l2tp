@@ -91,7 +91,7 @@ fn find_session(
 #[ignore = "needs root and the l2tp_netlink kernel module"]
 async fn add_get_delete_tunnel() {
     load_l2tp_modules();
-    let mut handle = connect().await;
+    let handle = connect().await;
     let tunnel_id = unique_id();
     let config = tunnel_config(tunnel_id, 1701);
 
@@ -127,7 +127,7 @@ async fn add_get_delete_tunnel() {
 #[ignore = "needs root and the l2tp_netlink kernel module"]
 async fn add_get_delete_session() {
     load_l2tp_modules();
-    let mut handle = connect().await;
+    let handle = connect().await;
     let tunnel_id = unique_id();
     let session_id = unique_id();
     let tunnel = tunnel_config(tunnel_id, 1703);

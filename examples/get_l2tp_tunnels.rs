@@ -9,7 +9,7 @@ async fn main() {
     )
     .init();
 
-    let (connection, mut handle, _) = nl_l2tp::new_connection().unwrap();
+    let (connection, handle, _) = nl_l2tp::new_connection().unwrap();
     tokio::spawn(connection);
 
     for tunnel in handle.get_tunnels(&L2tpTunnel::default()).await.unwrap() {

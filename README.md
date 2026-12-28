@@ -8,7 +8,7 @@ use std::net::Ipv4Addr;
 use nl_l2tp::L2tpTunnel;
 
 async fn add_l2tp_tunnel() -> Result<(), Box<dyn std::error::Error>> {
-    let (conn, mut handle, _) = nl_l2tp::new_connection()?;
+    let (conn, handle, _) = nl_l2tp::new_connection()?;
     tokio::spawn(conn);
 
     let mut config = L2tpTunnel::new(1000);
@@ -30,7 +30,7 @@ async fn add_l2tp_tunnel() -> Result<(), Box<dyn std::error::Error>> {
 use nl_l2tp::L2tpTunnel;
 
 async fn show_l2tp_tunnels() -> Result<(), Box<dyn std::error::Error>> {
-    let (conn, mut handle, _) = nl_l2tp::new_connection()?;
+    let (conn, handle, _) = nl_l2tp::new_connection()?;
     tokio::spawn(conn);
 
     for tunnel in handle.get_tunnels(&L2tpTunnel::default()).await? {
@@ -48,7 +48,7 @@ A tunnel is identified by its local tunnel ID, `L2tpTunnel::new()` sets it:
 use nl_l2tp::L2tpTunnel;
 
 async fn delete_l2tp_tunnel() -> Result<(), Box<dyn std::error::Error>> {
-    let (conn, mut handle, _) = nl_l2tp::new_connection()?;
+    let (conn, handle, _) = nl_l2tp::new_connection()?;
     tokio::spawn(conn);
 
     handle.delete_tunnel(&L2tpTunnel::new(1000)).await?;

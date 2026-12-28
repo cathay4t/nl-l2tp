@@ -22,7 +22,7 @@ async fn main() {
     config.local_udp_port = Some(1701);
     config.peer_udp_port = Some(1702);
 
-    let (connection, mut handle, _) = nl_l2tp::new_connection().unwrap();
+    let (connection, handle, _) = nl_l2tp::new_connection().unwrap();
     tokio::spawn(connection);
     handle.add_tunnel(&config).await.unwrap();
 

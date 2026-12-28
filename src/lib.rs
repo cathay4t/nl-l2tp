@@ -13,7 +13,7 @@
 //! use nl_l2tp::L2tpTunnel;
 //!
 //! async fn add_l2tp_tunnel() -> Result<(), Box<dyn std::error::Error>> {
-//!     let (conn, mut handle, _) = nl_l2tp::new_connection()?;
+//!     let (conn, handle, _) = nl_l2tp::new_connection()?;
 //!     tokio::spawn(conn);
 //!
 //!     let mut config = L2tpTunnel::new(1000);
@@ -34,7 +34,7 @@
 //! use nl_l2tp::L2tpTunnel;
 //!
 //! async fn show_l2tp_tunnels() -> Result<(), Box<dyn std::error::Error>> {
-//!     let (conn, mut handle, _) = nl_l2tp::new_connection()?;
+//!     let (conn, handle, _) = nl_l2tp::new_connection()?;
 //!     tokio::spawn(conn);
 //!
 //!     for tunnel in handle.get_tunnels(&L2tpTunnel::default()).await? {
