@@ -8,6 +8,8 @@
 //! To add a UDP tunnel which connects two IPv4 addresses:
 //!
 //! ```no_run
+//! # #[cfg(any(feature = "tokio_socket", feature = "async_io_socket"))]
+//! # fn add_example() -> Result<(), Box<dyn std::error::Error>> {
 //! use std::net::Ipv4Addr;
 //!
 //! use nl_l2tp::L2tpTunnel;
@@ -25,12 +27,16 @@
 //!     handle.add_tunnel(&config).await?;
 //!     Ok(())
 //! }
+//! # Ok(())
+//! # }
 //! ```
 //!
 //! To list all tunnels, [L2tpHandle::get_tunnels] turns every tunnel of
 //! the kernel reply into a [L2tpTunnel]:
 //!
 //! ```no_run
+//! # #[cfg(any(feature = "tokio_socket", feature = "async_io_socket"))]
+//! # fn show_example() -> Result<(), Box<dyn std::error::Error>> {
 //! use nl_l2tp::L2tpTunnel;
 //!
 //! async fn show_l2tp_tunnels() -> Result<(), Box<dyn std::error::Error>> {
@@ -42,6 +48,8 @@
 //!     }
 //!     Ok(())
 //! }
+//! # Ok(())
+//! # }
 //! ```
 
 mod config;
@@ -49,22 +57,32 @@ mod connection;
 mod error;
 mod handle;
 
+// Re-export crates whose types are part of this crate's public API.
+pub use genetlink;
+pub use netlink_packet_core as packet_core;
+pub use netlink_packet_generic as packet_generic;
+pub use netlink_packet_l2tp as packet_l2tp;
 #[doc(no_inline)]
 pub use netlink_packet_l2tp::{
     L2tpAttribute, L2tpCmd, L2tpEncapType, L2tpMessage, L2tpPwType,
     L2tpStatsAttribute,
 };
+pub use netlink_proto as proto;
+pub use netlink_proto::sys;
 
-#[cfg(feature = "tokio_socket")]
+#[cfg(any(feature = "tokio_socket", feature = "async_io_socket"))]
 pub use self::connection::new_connection;
 pub use self::{
     config::{L2tpSession, L2tpTunnel},
-    connection::new_connection_with_socket,
+    connection::{from_socket, new_connection_with_socket},
     error::{ErrorKind, L2tpError},
     handle::L2tpHandle,
 };
 
 // Compile the examples of the README as doc tests.
-#[cfg(doctest)]
+#[cfg(all(
+    doctest,
+    any(feature = "tokio_socket", feature = "async_io_socket")
+))]
 #[doc = include_str!("../README.md")]
 struct ReadmeDoctests;

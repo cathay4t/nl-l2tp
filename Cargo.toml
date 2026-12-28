@@ -19,11 +19,10 @@ crate-type = ["lib"]
 
 [features]
 default = ["tokio_socket"]
-tokio_socket = ["netlink-proto/tokio_socket", "tokio"]
-async_io_socket = ["netlink-proto/async_io_socket"]
+tokio_socket = ["netlink-proto/tokio_socket", "genetlink/tokio_socket", "tokio"]
+async_io_socket = ["netlink-proto/async_io_socket", "genetlink/async_io_socket"]
 
 [dependencies]
-futures-channel = "0.3.11"
 futures-util = "0.3.11"
 genetlink = { default-features = false, version = "1.0.0-rc4" }
 log = "0.4.26"
@@ -31,10 +30,21 @@ netlink-packet-core = "1.0.0"
 netlink-packet-generic = "1.0.0-rc3"
 netlink-packet-l2tp = "1.0.0-rc1"
 netlink-proto = { default-features = false, version = "1.0.0-rc4" }
-netlink-sys = { version = "1.0.0-rc3" }
 tokio = { version = "1.44.0", features = ["rt"], optional = true }
 
 [dev-dependencies]
 env_logger = "0.10.0"
 pretty_assertions = "1.4.1"
 tokio = { version = "1.9.0", features = ["macros", "rt-multi-thread"] }
+
+[[example]]
+name = "add_l2tp_tunnel"
+required-features = ["tokio_socket"]
+
+[[example]]
+name = "get_l2tp_tunnels"
+required-features = ["tokio_socket"]
+
+[[test]]
+name = "l2tp_kernel"
+required-features = ["tokio_socket"]
