@@ -18,7 +18,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use nl_l2tp::{L2tpHandle, L2tpSession, L2tpTunnel};
+use nl_l2tp::{
+    L2tpHandle, L2tpPeerSessionId, L2tpPeerTunnelId, L2tpSession,
+    L2tpSessionId, L2tpTunnel, L2tpTunnelId,
+};
 
 /// Tunnel and session IDs unlikely to be used by another process. Every
 /// test run uses fresh IDs so that a leftover tunnel does not break it.
@@ -58,7 +61,7 @@ async fn connect() -> L2tpHandle {
 /// that the tests can run in parallel.
 fn tunnel_config(tunnel_id: u32, udp_port: u16) -> L2tpTunnel {
     let mut config = L2tpTunnel::new(tunnel_id);
-    config.peer_tunnel_id = Some(tunnel_id + 1);
+    config.peer_tunnel_id = Some(L2tpPeerTunnelId::new(tunnel_id + 1));
     config.local = Some(Ipv4Addr::new(127, 0, 0, 1).into());
     config.peer = Some(Ipv4Addr::new(127, 0, 0, 2).into());
     config.local_udp_port = Some(udp_port);
@@ -68,12 +71,14 @@ fn tunnel_config(tunnel_id: u32, udp_port: u16) -> L2tpTunnel {
 
 fn session_config(tunnel_id: u32, session_id: u32) -> L2tpSession {
     let mut config = L2tpSession::new(tunnel_id, session_id);
-    config.peer_session_id = Some(session_id + 1);
+    config.peer_session_id = Some(L2tpPeerSessionId::new(session_id + 1));
     config
 }
 
 fn find_tunnel(tunnels: &[L2tpTunnel], id: u32) -> Option<&L2tpTunnel> {
-    tunnels.iter().find(|tunnel| tunnel.tunnel_id == Some(id))
+    tunnels
+        .iter()
+        .find(|tunnel| tunnel.tunnel_id == Some(L2tpTunnelId::new(id)))
 }
 
 fn find_session(
@@ -82,8 +87,8 @@ fn find_session(
     session_id: u32,
 ) -> Option<&L2tpSession> {
     sessions.iter().find(|session| {
-        session.tunnel_id == Some(tunnel_id)
-            && session.session_id == Some(session_id)
+        session.tunnel_id == Some(L2tpTunnelId::new(tunnel_id))
+            && session.session_id == Some(L2tpSessionId::new(session_id))
     })
 }
 
@@ -104,11 +109,14 @@ async fn add_get_delete_tunnel() {
         .lookup_tunnel(tunnel_id)
         .await
         .expect("failed to look up tunnel");
-    assert_eq!(looked_up.tunnel_id, Some(tunnel_id));
+    assert_eq!(looked_up.tunnel_id, Some(L2tpTunnelId::new(tunnel_id)));
 
     let tunnels = handle.dump_tunnels().await.expect("failed to dump tunnels");
     let tunnel = find_tunnel(&tunnels, tunnel_id).expect("tunnel not dumped");
-    assert_eq!(tunnel.peer_tunnel_id, Some(tunnel_id + 1));
+    assert_eq!(
+        tunnel.peer_tunnel_id,
+        Some(L2tpPeerTunnelId::new(tunnel_id + 1))
+    );
     assert_eq!(tunnel.local, Some(Ipv4Addr::new(127, 0, 0, 1).into()));
     assert_eq!(tunnel.peer, Some(Ipv4Addr::new(127, 0, 0, 2).into()));
     assert_eq!(tunnel.local_udp_port, Some(1701));
@@ -146,8 +154,8 @@ async fn add_get_delete_session() {
         .lookup_session(tunnel_id, session_id)
         .await
         .expect("failed to look up session");
-    assert_eq!(looked_up.tunnel_id, Some(tunnel_id));
-    assert_eq!(looked_up.session_id, Some(session_id));
+    assert_eq!(looked_up.tunnel_id, Some(L2tpTunnelId::new(tunnel_id)));
+    assert_eq!(looked_up.session_id, Some(L2tpSessionId::new(session_id)));
 
     let sessions = handle
         .dump_sessions()
@@ -155,7 +163,10 @@ async fn add_get_delete_session() {
         .expect("failed to dump sessions");
     let found = find_session(&sessions, tunnel_id, session_id)
         .expect("session not dumped");
-    assert_eq!(found.peer_session_id, Some(session_id + 1));
+    assert_eq!(
+        found.peer_session_id,
+        Some(L2tpPeerSessionId::new(session_id + 1))
+    );
 
     handle
         .delete_session(&session)

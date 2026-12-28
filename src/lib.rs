@@ -19,7 +19,7 @@
 //!     tokio::spawn(conn);
 //!
 //!     let mut config = L2tpTunnel::new(1000);
-//!     config.peer_tunnel_id = Some(2000);
+//!     config.peer_tunnel_id = Some(2000.into());
 //!     config.local = Some(Ipv4Addr::new(10, 0, 0, 1).into());
 //!     config.peer = Some(Ipv4Addr::new(10, 0, 0, 2).into());
 //!     config.local_udp_port = Some(1701);
@@ -64,8 +64,10 @@ pub use netlink_packet_generic as packet_generic;
 pub use netlink_packet_l2tp as packet_l2tp;
 #[doc(no_inline)]
 pub use netlink_packet_l2tp::{
-    L2tpAttribute, L2tpCmd, L2tpEncapType, L2tpMessage, L2tpPwType,
-    L2tpStatsAttribute,
+    L2tpAttribute, L2tpCmd, L2tpCookie, L2tpEncapType, L2tpIfName,
+    L2tpL2SpecType, L2tpMessage, L2tpPeerCookie, L2tpPeerSessionId,
+    L2tpPeerTunnelId, L2tpPwType, L2tpSessionId, L2tpStatsAttribute,
+    L2tpTunnelId,
 };
 pub use netlink_proto as proto;
 pub use netlink_proto::sys;

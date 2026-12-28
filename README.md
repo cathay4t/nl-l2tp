@@ -12,7 +12,7 @@ async fn add_l2tp_tunnel() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(conn);
 
     let mut config = L2tpTunnel::new(1000);
-    config.peer_tunnel_id = Some(2000);
+    config.peer_tunnel_id = Some(2000.into());
     config.local = Some(Ipv4Addr::new(10, 0, 0, 1).into());
     config.peer = Some(Ipv4Addr::new(10, 0, 0, 2).into());
     config.local_udp_port = Some(1701);
@@ -68,5 +68,8 @@ async fn delete_l2tp_tunnel() -> Result<(), Box<dyn std::error::Error>> {
 - `dump_tunnels()` and `dump_sessions()` list every object of the network
   namespace; use `lookup_tunnel()` and `lookup_session()` for a single
   object.
+- Tunnel and session identifiers, cookies, interface names, and the layer2
+  specific header type use the validated types from `packet_l2tp`, such as
+  `L2tpTunnelId`, `L2tpCookie`, `L2tpIfName`, and `L2tpL2SpecType`.
 
 License: MIT

@@ -16,7 +16,7 @@ async fn main() {
     let tunnel_id: u32 = argv[1].parse().expect("invalid tunnel id");
 
     let mut config = L2tpTunnel::new(tunnel_id);
-    config.peer_tunnel_id = Some(tunnel_id + 1);
+    config.peer_tunnel_id = Some((tunnel_id + 1).into());
     config.local = Some(Ipv4Addr::new(127, 0, 0, 1).into());
     config.peer = Some(Ipv4Addr::new(127, 0, 0, 2).into());
     config.local_udp_port = Some(1701);
