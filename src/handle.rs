@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use futures_util::{Stream, StreamExt, future::ready};
-use genetlink::{GenetlinkError, GenetlinkHandle};
+use genetlink::GenetlinkHandle;
 use netlink_packet_core::{
     NLM_F_ACK, NLM_F_DUMP, NLM_F_REQUEST, NetlinkMessage, NetlinkPayload,
 };
@@ -64,7 +64,7 @@ impl L2tpHandle {
     ) -> Result<Vec<L2tpTunnel>, L2tpError> {
         let message = config.build(L2tpCmd::TunnelGet)?;
         let mut stream =
-            self.request(NLM_F_REQUEST | NLM_F_DUMP, message).await?;
+            self.execute(NLM_F_REQUEST | NLM_F_DUMP, message).await?;
 
         let mut tunnels = Vec::new();
         while let Some(reply) = stream.next().await {
@@ -83,7 +83,7 @@ impl L2tpHandle {
     ) -> Result<Vec<L2tpSession>, L2tpError> {
         let message = config.build(L2tpCmd::SessionGet)?;
         let mut stream =
-            self.request(NLM_F_REQUEST | NLM_F_DUMP, message).await?;
+            self.execute(NLM_F_REQUEST | NLM_F_DUMP, message).await?;
 
         let mut sessions = Vec::new();
         while let Some(reply) = stream.next().await {
@@ -92,22 +92,56 @@ impl L2tpHandle {
         Ok(sessions)
     }
 
-    /// Send an arbitrary [L2tpMessage] and manually handle the replies from
-    /// the kernel.
+    /// Send a complete netlink request and return the kernel replies.
+    ///
+    /// The generic-netlink family ID is resolved automatically. Unlike the
+    /// high-level operations, this method does not consume acknowledgements
+    /// or dump termination messages, and preserves outer netlink headers and
+    /// generic-netlink metadata.
     pub async fn request(
+        &mut self,
+        message: NetlinkMessage<GenlMessage<L2tpMessage>>,
+    ) -> Result<
+        impl Stream<
+            Item = Result<NetlinkMessage<GenlMessage<L2tpMessage>>, L2tpError>,
+        > + Send
+        + use<>,
+        L2tpError,
+    > {
+        let request_for_error = message.clone();
+        let request_for_stream = message.clone();
+        self.handle
+            .request(message)
+            .await
+            .map(move |stream| {
+                stream.map(move |reply| {
+                    reply.map_err(|err| {
+                        L2tpError::from_genetlink_error(
+                            err,
+                            Some(&request_for_stream),
+                        )
+                    })
+                })
+            })
+            .map_err(|err| {
+                L2tpError::from_genetlink_error(err, Some(&request_for_error))
+            })
+    }
+
+    async fn execute(
         &mut self,
         nl_header_flags: u16,
         message: L2tpMessage,
-    ) -> Result<impl Stream<Item = Result<L2tpMessage, L2tpError>>, L2tpError>
-    {
+    ) -> Result<
+        impl Stream<Item = Result<L2tpMessage, L2tpError>> + use<>,
+        L2tpError,
+    > {
         let mut nl_msg =
             NetlinkMessage::from(GenlMessage::from_payload(message));
         nl_msg.header.flags = nl_header_flags;
-
-        match self.handle.request(nl_msg.clone()).await {
-            Ok(stream) => Ok(parse_nl_msg_stream(nl_msg, stream)),
-            Err(e) => Err(L2tpError::from_genetlink_error(e, Some(&nl_msg))),
-        }
+        let request = nl_msg.clone();
+        let stream = self.request(nl_msg).await?;
+        Ok(parse_nl_msg_stream(request, stream))
     }
 
     async fn do_request(
@@ -119,7 +153,7 @@ impl L2tpHandle {
         // without yielding an item, therefore an error is the only way a
         // request fails.
         let mut stream =
-            self.request(NLM_F_REQUEST | NLM_F_ACK, message).await?;
+            self.execute(NLM_F_REQUEST | NLM_F_ACK, message).await?;
         while let Some(reply) = stream.next().await {
             reply?;
         }
@@ -130,7 +164,7 @@ impl L2tpHandle {
 fn parse_nl_msg_stream(
     nl_msg: NetlinkMessage<GenlMessage<L2tpMessage>>,
     stream: impl Stream<
-        Item = Result<NetlinkMessage<GenlMessage<L2tpMessage>>, GenetlinkError>,
+        Item = Result<NetlinkMessage<GenlMessage<L2tpMessage>>, L2tpError>,
     >,
 ) -> impl Stream<Item = Result<L2tpMessage, L2tpError>> {
     let nl_msg = Arc::new(nl_msg);
@@ -179,10 +213,7 @@ fn parse_nl_msg_stream(
                     ))),
                 }
             }
-            Err(e) => Some(Err(L2tpError::from_genetlink_error(
-                e,
-                Some(nl_msg.as_ref()),
-            ))),
+            Err(e) => Some(Err(e)),
         })
     })
 }
@@ -234,7 +265,7 @@ mod tests {
     async fn parse_replies(
         replies: Vec<NetlinkMsg>,
     ) -> Vec<Result<L2tpMessage, L2tpError>> {
-        let replies: Vec<Result<NetlinkMsg, GenetlinkError>> =
+        let replies: Vec<Result<NetlinkMsg, L2tpError>> =
             replies.into_iter().map(Ok).collect();
         parse_nl_msg_stream(inner_message(), stream::iter(replies))
             .collect()
@@ -294,5 +325,20 @@ mod tests {
         assert_eq!(replies.len(), 1);
         let err = replies[0].as_ref().expect_err("expected an error");
         assert_eq!(err.kind, ErrorKind::Bug);
+    }
+
+    #[tokio::test]
+    async fn stream_error_is_forwarded() {
+        let replies: Vec<Result<NetlinkMsg, L2tpError>> =
+            vec![Err(L2tpError::new(ErrorKind::IoError, "connection closed"))];
+        let replies =
+            parse_nl_msg_stream(inner_message(), stream::iter(replies))
+                .collect::<Vec<_>>()
+                .await;
+
+        assert_eq!(replies.len(), 1);
+        let err = replies[0].as_ref().expect_err("expected an error");
+        assert_eq!(err.kind, ErrorKind::IoError);
+        assert_eq!(err.msg, "connection closed");
     }
 }
